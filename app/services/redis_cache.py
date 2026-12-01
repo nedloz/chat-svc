@@ -68,7 +68,7 @@ class RedisCacheService:
 
     async def get_recent_messages(self, session_id: uuid.UUID, limit: int) -> list[dict[str, Any]]:
         key = recent_messages_key(session_id)
-        raw_items = await redis_client.lrange(key, max(0, -limit), -1)
+        raw_items = await redis_client.lrange(key, -limit, -1)
         REDIS_CACHE_REQUESTS.labels(kind="recent_messages", outcome="hit" if raw_items else "miss").inc()
         return [json.loads(item) for item in raw_items]
 
