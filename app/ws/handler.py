@@ -4,11 +4,8 @@ from contextlib import suppress
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import user_context
-from app.metrics import WS_CONNECTIONS_ACTIVE, WS_CONNECTIONS_TOTAL
 from app.core.config import settings
 from app.db.repositories.message_repo import MessageRepository
 from app.db.session import SessionLocal
@@ -40,12 +37,7 @@ class ChatWebSocketHandler:
         self.internal_llm_event_service = InternalLlmEventService(self.cache, self.message_service)
 
     async def handle(self, websocket: WebSocket, token: str | None = None) -> None:
-        try:
-            resolved_user_id = self._extract_user_id(websocket, token)
-        except ValueError as exc:
-            logger.warning("websocket rejected: %s", exc)
-            await websocket.close(code=1008)
-            return
+        resolved_user_id = self._extract_user_id(websocket, token)
         profile = await self.cache.get_profile(resolved_user_id)
         if profile is None:
             profile = await self.auth_service.get_profile(resolved_user_id)
@@ -66,8 +58,6 @@ class ChatWebSocketHandler:
             }
         )
 
-        WS_CONNECTIONS_TOTAL.inc()
-        WS_CONNECTIONS_ACTIVE.inc()
         try:
             while True:
                 payload = await websocket.receive_json()
@@ -89,7 +79,6 @@ class ChatWebSocketHandler:
                             page = await self.history_service.get_history_page(
                                 db,
                                 session_id=session_id,
-                                user_id=resolved_user_id,
                                 limit=request.limit,
                                 before_message_id=request.before_message_id,
                             )
@@ -107,30 +96,13 @@ class ChatWebSocketHandler:
 
                     if message_type == "feedback_set":
                         request = WsFeedbackSet.model_validate(payload)
-                        try:
-                            async with SessionLocal() as db:
-                                await self.feedback_service.save_feedback(
-                                    db,
-                                    message_id=request.message_id,
-                                    user_id=resolved_user_id,
-                                    helpful=request.helpful,
-                                )
-                        except ValueError:
-                            await websocket.send_json({
-                                "type": "error",
-                                "message": "Сообщение недоступно для оценки",
-                            })
-                            continue
-                        except SQLAlchemyError:
-                            logger.exception(
-                                "Failed to save feedback: message_id=%s",
-                                request.message_id,
+                        async with SessionLocal() as db:
+                            await self.feedback_service.save_feedback(
+                                db,
+                                message_id=request.message_id,
+                                user_id=resolved_user_id,
+                                helpful=request.helpful,
                             )
-                            await websocket.send_json({
-                                "type": "error",
-                                "message": "Не удалось сохранить оценку",
-                            })
-                            continue
                         await websocket.send_json(
                             {
                                 "type": "feedback_saved",
@@ -181,28 +153,19 @@ class ChatWebSocketHandler:
         except WebSocketDisconnect:
             logger.info("websocket disconnected: user_id=%s session_id=%s", resolved_user_id, session_id)
         finally:
-            WS_CONNECTIONS_ACTIVE.dec()
             manager.disconnect(session_id, connection_id)
             with suppress(Exception):
                 await self.cache.unregister_connection(connection_id, session_id)
 
     def _extract_user_id(self, websocket: WebSocket, token: str | None) -> uuid.UUID:
-        _ = token  # токен клиента проверяет nginx при рукопожатии (auth_request)
-        # Пользователь берётся из подписанного контекста, который выпустил auth-svc для chat-svc
-        # (app/user_context.py), а не из голого заголовка: тот мог выставить любой контейнер сети.
-        signed = websocket.headers.get(user_context.HEADER)
-        if signed:
-            try:
-                return uuid.UUID(user_context.verify_from_env(signed).user_id)
-            except user_context.UserContextError as exc:
-                raise ValueError(f"Invalid user context: {exc}") from exc
-        # Переходный режим (USER_CONTEXT_ALLOW_LEGACY): прежний заголовок без подписи.
-        legacy = websocket.headers.get(settings.user_id_header_name)
-        if legacy and user_context.allow_legacy():
-            return uuid.UUID(str(legacy))
-        raise ValueError(
-            f"Missing {user_context.HEADER}. Ensure nginx validates ?token=... and forwards the signed user context."
-        )
+        _ = token  # token is validated by nginx during websocket handshake
+        candidate = websocket.headers.get(settings.user_id_header_name)
+        if not candidate:
+            raise ValueError(
+                f"Missing user id in forwarded header {settings.user_id_header_name}. "
+                "Ensure nginx validates ?token=... and injects user id header."
+            )
+        return uuid.UUID(str(candidate))
 
     async def _handle_question(
         self,
