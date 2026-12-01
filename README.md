@@ -670,7 +670,7 @@ Request:
 {
   "type": "feedback_set",
   "message_id": "uuid",
-  "helpful": 1
+  "helpful": true
 }
 ```
 
@@ -682,7 +682,7 @@ message_id
 helpful
 ```
 
-`message_id` — идентификатор сообщения, которое оценивается. `helpful` содержит оценку.
+`message_id` — идентификатор сообщения, которое оценивается. `helpful` обязательно и принимает только `true` (лайк), `false` (дизлайк) или `null` (снять оценку). Числа и строки отклоняются. Оценивать можно собственные сообщения ассистента. Повторная установка или снятие оценки допустимы. История возвращает актуальное поле `helpful`, включая ответы из Redis. Ошибка валидации, недоступное сообщение или ошибка БД возвращают `error`, после которого WebSocket продолжает принимать команды.
 
 После сохранения frontend получает:
 
@@ -690,7 +690,7 @@ helpful
 {
   "type": "feedback_saved",
   "message_id": "uuid",
-  "helpful": 1
+  "helpful": true
 }
 ```
 
@@ -1151,6 +1151,6 @@ graph-rag-svc и ingest-worker, менять его нужно во всех с�
 | `time_to_first_token_seconds` | от вопроса до первого фрагмента ответа |
 | `answer_duration_seconds{outcome}` | полное время ответа: `completed`, `cancelled`, `error` |
 | `generation_failures_total{reason}` | `llm_error` (graph-rag-svc прислал `message_error`), `internal_error` (сбой обработки события) |
-| `feedback_total{value}` | оценки: `positive`, `negative`, `neutral` |
+| `feedback_total{value}` | оценки: `positive`, `negative`, `removed` |
 | `redis_cache_requests_total{kind,outcome}` | кэш Redis: `profile`, `session`, `recent_messages`; `hit` / `miss` |
 
