@@ -53,7 +53,7 @@ GENERATION_FAILURES = Counter(
 FEEDBACK = Counter(
     "pochemuchnik_feedback_total",
     "Оценки ответов",
-    ["value"],  # positive | negative | neutral
+    ["value"],  # positive | negative | removed
 )
 REDIS_CACHE_REQUESTS = Counter(
     "pochemuchnik_redis_cache_requests_total",
