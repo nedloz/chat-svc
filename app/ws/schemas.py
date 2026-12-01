@@ -1,6 +1,5 @@
 import uuid
 
-from pydantic import StrictBool
 from pydantic import BaseModel, Field
 
 
@@ -24,7 +23,7 @@ class WsHistoryGet(BaseModel):
 class WsFeedbackSet(BaseModel):
     type: str = Field(pattern='^feedback_set$')
     message_id: uuid.UUID
-    helpful: StrictBool | None
+    helpful: int
 
 
 class WsPing(BaseModel):
