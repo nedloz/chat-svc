@@ -4,6 +4,7 @@ from contextlib import suppress
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import user_context
@@ -88,6 +89,7 @@ class ChatWebSocketHandler:
                             page = await self.history_service.get_history_page(
                                 db,
                                 session_id=session_id,
+                                user_id=resolved_user_id,
                                 limit=request.limit,
                                 before_message_id=request.before_message_id,
                             )
@@ -105,13 +107,30 @@ class ChatWebSocketHandler:
 
                     if message_type == "feedback_set":
                         request = WsFeedbackSet.model_validate(payload)
-                        async with SessionLocal() as db:
-                            await self.feedback_service.save_feedback(
-                                db,
-                                message_id=request.message_id,
-                                user_id=resolved_user_id,
-                                helpful=request.helpful,
+                        try:
+                            async with SessionLocal() as db:
+                                await self.feedback_service.save_feedback(
+                                    db,
+                                    message_id=request.message_id,
+                                    user_id=resolved_user_id,
+                                    helpful=request.helpful,
+                                )
+                        except ValueError:
+                            await websocket.send_json({
+                                "type": "error",
+                                "message": "Сообщение недоступно для оценки",
+                            })
+                            continue
+                        except SQLAlchemyError:
+                            logger.exception(
+                                "Failed to save feedback: message_id=%s",
+                                request.message_id,
                             )
+                            await websocket.send_json({
+                                "type": "error",
+                                "message": "Не удалось сохранить оценку",
+                            })
+                            continue
                         await websocket.send_json(
                             {
                                 "type": "feedback_saved",
